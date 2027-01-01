@@ -33,6 +33,10 @@ inputs:
     description: "Also list entries suppressed by inline directives or the baseline (SARIF notes; does not affect pass/fail)."
     required: false
     default: "false"
+  diff-only:
+    description: "'true' to check only lines changed since the event's base commit (pull_request base sha, or push before sha); or an explicit git revision or 'rev1:rev2' range passed to kotoshu check --diff. Empty or 'false' disables it. Requires a checkout that contains the base commit (for example fetch-depth: 0)."
+    required: false
+    default: "false"
   fail_on_error:
     description: "Fail the workflow step if failing spelling errors are found (with a baseline: only errors the baseline does not cover)."
     required: false
@@ -131,6 +135,9 @@ runs:
         INCLUDE: ${{ inputs.include }}
         EXCLUDE: ${{ inputs.exclude }}
         SHOW_SUPPRESSED: ${{ inputs.show_suppressed }}
+        DIFF_ONLY: ${{ inputs['diff-only'] }}
+        GITHUB_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        GITHUB_BEFORE: ${{ github.event.before }}
         OUTPUT_PATH: ${{ inputs.output_path }}
         FAIL_ON_ERROR: ${{ inputs.fail_on_error }}
       run: |
@@ -173,6 +180,25 @@ runs:
         fi
         if [ "$SHOW_SUPPRESSED" = "true" ]; then
           args+=(--show-suppressed)
+        fi
+        if [ -n "$DIFF_ONLY" ] && [ "$DIFF_ONLY" != "false" ]; then
+          if ! kotoshu check --help 2>&1 | grep -q -- "--diff"; then
+            echo "::error::diff-only requires a kotoshu release that includes 'kotoshu check --diff'"
+            exit 3
+          fi
+          if [ "$DIFF_ONLY" = "true" ]; then
+            diff_rev="$GITHUB_BASE_SHA"
+            if [ -z "$diff_rev" ]; then
+              diff_rev="$GITHUB_BEFORE"
+            fi
+            if [ -z "$diff_rev" ] || [ "$diff_rev" = "0000000000000000000000000000000000000000" ]; then
+              echo "::error::diff-only: true needs a pull_request base or push before commit; pass an explicit revision or range instead"
+              exit 2
+            fi
+            args+=(--diff "$diff_rev")
+          else
+            args+=(--diff "$DIFF_ONLY")
+          fi
         fi
 
         # Exit codes: 0 no errors, 1 errors found, 2 usage error,

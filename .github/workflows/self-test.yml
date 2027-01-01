@@ -69,3 +69,58 @@ jobs:
           set -euo pipefail
           [ "${{ steps.raw.outcome }}" = "failure" ]
           [ "${{ steps.raw.outputs.error-count }}" = "2" ]
+
+  check-diff-only:
+    # Exercises the diff-only input: a new misspelling is appended to a
+    # tracked fixture file (one changed line) while the existing
+    # recieve/seperate errors stay on unchanged lines. With
+    # diff-only: HEAD only the changed line must be reported.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Probe published kotoshu for check --diff
+        id: probe
+        run: |
+          set -euo pipefail
+          gem install kotoshu --no-document
+          if kotoshu check --help 2>&1 | grep -q -- "--diff"; then
+            echo "supported=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Published kotoshu does not include 'check --diff' yet; the diff-only self-test runs from the next gem release."
+            echo "supported=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Append a misspelling on one changed fixture line
+        if: steps.probe.outputs.supported == 'true'
+        run: |
+          printf '\nA wrold in the changed line.\n' >> test/fixtures/fixture-repo/docs/guide.md
+
+      - name: Diff-only run (must report only the changed line)
+        id: diffonly
+        if: steps.probe.outputs.supported == 'true'
+        uses: ./
+        with:
+          files: test/fixtures/fixture-repo
+          language: en
+          format: json
+          diff-only: HEAD
+          output_path: diff-only.json
+          category: selftest-diff-only
+        continue-on-error: true
+
+      - name: Assert diff-only reported only the changed line
+        if: steps.probe.outputs.supported == 'true'
+        run: |
+          set -euo pipefail
+          [ "${{ steps.diffonly.outcome }}" = "failure" ]
+          [ "${{ steps.diffonly.outputs.error-count }}" = "1" ]
+          ruby -rjson -e '
+            files = JSON.parse(File.read("diff-only.json"))["files"]
+            errors = files.flat_map { |f| f["errors"] }
+            words = errors.map { |e| e["word"] }
+            abort "expected only wrold, got #{words.inspect}" unless words == ["wrold"]
+            abort "expected 1 file, got #{files.size}" unless files.size == 1
+          '
