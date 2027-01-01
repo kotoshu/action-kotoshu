@@ -30,6 +30,7 @@ and `--exclude` directory filters, and inline directive suppression.
 | `include` | _(none)_ | Directory mode only: check just files matching these globs (replaces the known-extension default). |
 | `exclude` | _(none)_ | Directory mode only: skip files matching these globs (always wins over `include`). |
 | `show_suppressed` | `false` | Also list entries suppressed by inline directives or the baseline (SARIF notes). |
+| `diff-only` | `false` | `true` checks only lines changed since the event's base commit; an explicit revision or `rev1:rev2` range is passed to `kotoshu check --diff`. |
 | `fail_on_error` | `true` | Fail the step on failing spelling errors (with a baseline: only errors the baseline does not cover). |
 | `category` | `kotoshu` | SARIF upload category, also used to scope the report artifact name. |
 | `version` | _(latest)_ | Pin kotoshu gem version. Must be `>= 0.8.0` (directory mode + baselines). |
@@ -83,6 +84,39 @@ In SARIF, entries the baseline covers are emitted as level `note` with a
 `suppressions[].justification: "baseline"`. Entries the baseline does
 not cover are emitted as level `warning` and fail the step.
 
+## Diff-only checks
+
+Set `diff-only` to check only errors on lines changed in the pull
+request or push:
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+- uses: kotoshu/action-kotoshu@v2
+  with:
+    files: .
+    language: en
+    diff-only: true
+```
+
+- `diff-only: true` passes the pull-request base commit
+  (`github.event.pull_request.base.sha`) or, on push, the previous
+  commit (`github.event.before`) to `kotoshu check --diff`.
+- `diff-only: "HEAD"` or `diff-only: "origin/main:HEAD"` passes that
+  revision or range verbatim.
+- Empty or `false` disables the input.
+
+The checkout must contain the base commit, so use `fetch-depth: 0`
+(for example with `actions/checkout`). The action reports an error if
+`diff-only` is enabled with a kotoshu version that does not ship
+`check --diff`, or when `true` has no base commit to diff against.
+
+Only errors whose line falls in a changed hunk are reported; the whole
+file still feeds the tokenizer. With no `files` narrowed by the action,
+changed files with known text extensions are checked. See the gem's
+`docs/developer-workflow.md` for the flag semantics and exit codes.
+
 ## Ignoring words inline
 
 Each format recognizes inline directives (see the gem README
@@ -106,7 +140,8 @@ the baseline.
 5. Expands glob-bearing tokens in `files`, passes the rest to
    `kotoshu check` directly so the gem walks directories.
 6. Forwards `--include`, `--exclude`, `--baseline`, `--show-suppressed`
-   when set; otherwise lets `kotoshu check` use its defaults.
+   and `--diff` (from `diff-only`) when set; otherwise lets
+   `kotoshu check` use its defaults.
 7. Merges the per-file SARIF runs into a single run (code scanning no
    longer combines multiple runs per category; each result keeps its
    own file URI).
